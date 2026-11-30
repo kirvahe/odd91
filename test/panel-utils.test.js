@@ -218,3 +218,20 @@ test("diagnostics v1.1.2: report lines for stages, read speed, strips, speed pro
   // one read only: no «проход 2 — 0 МБ» (code review v1.1.2 М7)
   assert.ok(r2.includes("  Скорость чтения: 0.2 МБ за 1 мс (5.0 мс/МБ)") && !r2.includes("проход 2 —"), r2);
 });
+
+test("diagnostics v1.1.3: the panel's geometry is read when the report is built; a failing reader never breaks it", () => {
+  let g = { width: 800, height: 1390, boxWidth: 785, content: 1650, client: 1390, scrollTop: 0, toggleBottom: 1600, overflowY: "scroll" };
+  const d = Diagnostics.create({ pluginVersion: "1.1.3", layout: () => g });
+  assert.ok(d.report().includes("Панель: 800×1390 px (рабочая ширина 785); содержимое 1650 px в окне 1390 px, прокручено на 0 px; низ кнопки «Диагностика» на 1600 px; overflow-y: scroll"), d.report());
+  g = Object.assign({}, g, { scrollTop: 260.4 });
+  assert.ok(d.report().includes("прокручено на 260 px"), "read again for every report");
+  // the failure: the box says it holds 1390 px, but the button ends at 1600 px
+  g = Object.assign({}, g, { content: 1390, scrollTop: 0 });
+  assert.ok(d.report().includes("низ кнопки «Диагностика» на 1600 px — ниже, чем можно прокрутить"));
+  g = { width: NaN };
+  assert.ok(d.report().includes("Панель: ?×? px (рабочая ширина ?); содержимое ? px в окне ? px, прокручено на ? px; низ кнопки «Диагностика» на ? px; overflow-y: ?"));
+  const broken = Diagnostics.create({ pluginVersion: "1.1.3", layout: () => { throw new Error("no DOM"); } });
+  assert.ok(broken.report().includes("Панель: не удалось измерить (no DOM)"));
+  const none = Diagnostics.create({ pluginVersion: "1.1.3" });
+  assert.ok(!none.report().includes("Панель:"));
+});

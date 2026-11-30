@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  var PLUGIN_VERSION = "1.1.2"; // checked against manifest.json by tools/build-ccx.mjs
+  var PLUGIN_VERSION = "1.1.3"; // checked against manifest.json by tools/build-ccx.mjs
   var PANEL_ID = "halationPanel";
   var PREVIEW_MAX_SIDE = 500;
   // Two-stage preview (src/core/API.md): a half-size draft while something moves,
@@ -103,7 +103,55 @@
   var Editor = window.HalationCurveEditor;
   var Store = window.HalationSettingsStore;
   var Loupe = window.HalationLoupe;
-  var diag = window.HalationDiagnostics.create({ pluginVersion: PLUGIN_VERSION });
+  var diag = window.HalationDiagnostics.create({ pluginVersion: PLUGIN_VERSION, layout: panelLayout });
+
+  // The scroll box's geometry for the report and the journal (v1.1.3: the scrollbar was lost in
+  // v1.1.2). Every read is guarded: a missing property gives "?" in the line, never an error.
+  function panelLayout() {
+    var app = document.getElementById("app");
+    if (!app) return null;
+    var num = function (v) { var x = Number(v); return isFinite(x) ? x : NaN; };
+    var cs = null;
+    try { cs = typeof window.getComputedStyle === "function" ? window.getComputedStyle(app) : null; } catch (e) { cs = null; }
+    var ov = "";
+    try { ov = (cs && (cs.overflowY || (typeof cs.getPropertyValue === "function" && cs.getPropertyValue("overflow-y")))) || ""; } catch (e) { ov = ""; }
+    var root = document.documentElement || document.body || {};
+    var toggleBottom = NaN;
+    try {
+      // where the last control really ends, independent of what the box reports as scrollHeight
+      var t = $("diag-toggle").getBoundingClientRect();
+      var a = app.getBoundingClientRect();
+      toggleBottom = num(t.bottom) - num(a.top) + num(app.scrollTop);
+    } catch (e) { toggleBottom = NaN; }
+    return {
+      width: num(window.innerWidth) || num(root.clientWidth),
+      height: num(window.innerHeight) || num(root.clientHeight),
+      boxWidth: num(app.clientWidth),
+      content: num(app.scrollHeight),
+      client: num(app.clientHeight),
+      scrollTop: num(app.scrollTop),
+      toggleBottom: toggleBottom,
+      overflowY: String(ov)
+    };
+  }
+
+  // Logs the geometry when it changed since the last entry, so a report taken after the panel was
+  // enlarged still shows the state in which the bottom could not be reached (code review С1).
+  var lastLayoutKey = "";
+  function logLayout(reason) {
+    try {
+      var g = panelLayout();
+      if (!g) return;
+      var key = [g.width, g.height, g.content, g.client, g.toggleBottom].map(function (v) { return Math.round(v); }).join(",");
+      if (key === lastLayoutKey) return;
+      lastLayoutKey = key;
+      diag.log("Панель (" + reason + "): " + window.HalationDiagnostics.layoutText(g));
+    } catch (e) { /* diagnostics must never break the panel */ }
+  }
+
+  function logLayoutSoon(reason) {
+    setTimeout(function () { logLayout(reason); }, 0);
+  }
 
   var state = {
     initialized: false,
@@ -780,6 +828,7 @@
         clearPreviewTimers();
         if (state.ui.previewMode === "loupe") updateLoupe(true, reason);
         else renderPreviewNow(false);
+        logLayoutSoon("после предпросмотра");
       }, 0);
     } catch (e) {
       setProgress("");
@@ -1365,6 +1414,7 @@
       refreshHostInfo();
       renderDiag();
     }
+    logLayoutSoon(open ? "«Диагностика» раскрыта" : "«Диагностика» свёрнута");
   }
 
   function toggleReportView(force) {
@@ -1585,6 +1635,7 @@
     window.addEventListener("resize", function () {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
+        logLayout("размер панели");
         var wrap = $("preview-wrap");
         var width = (typeof window.innerWidth === "number" && window.innerWidth) || (wrap && wrap.clientWidth) || 0;
         if (state.lastWindowWidth !== null && Math.abs(width - state.lastWindowWidth) < RESIZE_MIN_DELTA) return;
@@ -1674,6 +1725,8 @@
       toggleDiag(state.ui.diagOpen);
       setPreviewPlaceholder("Предпросмотр строится при показе панели и по кнопке «Обновить».");
       diag.log("Панель запущена (" + (origin || "?") + ")");
+      logLayout("запуск");
+      logLayoutSoon("после запуска");
       return true;
     } catch (e) {
       diag.error(e, "initUi");

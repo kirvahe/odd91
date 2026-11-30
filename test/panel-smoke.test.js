@@ -262,11 +262,27 @@ test("panel: show builds the preview, sliders render draft then full, apply runs
   assert.equal(saved.settings.strength, 90);
   assert.equal(saved.settings.mode, "curve");
 
+  // v1.1.3: the scroll box's geometry goes to the journal at start-up and after the preview,
+  // and again only when it changes; the report reads it live
+  const layoutLog = () => ctx.HalationPanel.diag.entries.filter((l) => /\] Панель \(/.test(l));
+  assert.ok(layoutLog().some((l) => /\] Панель \(запуск\): /.test(l)), layoutLog().join("\n"));
+  Object.assign(dom.app, { scrollHeight: 900, clientHeight: 600, scrollTop: 40 });
+  dom.app.getBoundingClientRect = () => ({ top: 0, bottom: 600, left: 0, width: 280, height: 600 });
+  dom["diag-toggle"].getBoundingClientRect = () => ({ top: 150, bottom: 170, left: 0, width: 100, height: 20 });
+  ctx.getComputedStyle = () => ({ overflowY: "", getPropertyValue: (k) => (k === "overflow-y" ? "scroll" : "") });
+  dom["diag-toggle"].dispatch("click");
+  dom["diag-toggle"].dispatch("click");
+  await new Promise((r) => setTimeout(r, 20));
+  const changed = layoutLog().filter((l) => /содержимое 900 px/.test(l));
+  assert.equal(changed.length, 1, "logged once for the new geometry, not for every toggle: " + layoutLog().join("\n"));
+  assert.match(changed[0], /низ кнопки «Диагностика» на 210 px; overflow-y: scroll$/);
+
   // diagnostics report
   dom["btn-copy-report"].dispatch("click");
   await waitFor(() => clipboard.length === 1, "clipboard write");
   for (const part of ["Halation — отчёт диагностики", "Photoshop: 27.1.0", "uxp-8.1.0", "60×40", "getPixels:", "Последнее применение: успешно",
-    "По исполнителю: Photoshop — чтение", "Эталон скорости", "Расчёт по полосам", "История применений"]) {
+    "По исполнителю: Photoshop — чтение", "Эталон скорости", "Расчёт по полосам", "История применений",
+    "Панель: ", "содержимое 900 px в окне 600 px, прокручено на 40 px; низ кнопки «Диагностика» на 210 px; overflow-y: scroll"]) {
     assert.ok(clipboard[0].includes(part), "report misses " + part);
   }
   await waitFor(() => dom["copy-message"].textContent, "copy message");

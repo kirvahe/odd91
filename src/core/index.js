@@ -8,7 +8,7 @@ const V = require('./preview');
 const PR = require('./presets');
 
 module.exports = {
-  VERSION: '1.1.2',
+  VERSION: '1.1.3',
   DEFAULTS: S.DEFAULTS,
   normalizeSettings: S.normalizeSettings,
   defaultCurvePoints: T.defaultCurvePoints,

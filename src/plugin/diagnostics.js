@@ -88,6 +88,18 @@
     ];
   }
 
+  // The panel's scroll box (v1.1.3, code review С1/С2). `content` is what the box says it can
+  // scroll to; `toggleBottom` is where the «Диагностика» button really ends, measured from the
+  // top of the content. A button below the scrollable range is the "cannot reach the bottom" case.
+  function layoutText(g) {
+    var n = function (v) { return typeof v === "number" && isFinite(v) ? String(Math.round(v)) : "?"; };
+    var reach = typeof g.toggleBottom === "number" && isFinite(g.toggleBottom) && typeof g.content === "number" && isFinite(g.content)
+      ? (g.toggleBottom > Math.max(g.content, g.client || 0) + 1 ? " — ниже, чем можно прокрутить" : "") : "";
+    return n(g.width) + "×" + n(g.height) + " px (рабочая ширина " + n(g.boxWidth) + "); содержимое " + n(g.content) +
+      " px в окне " + n(g.client) + " px, прокручено на " + n(g.scrollTop) + " px; низ кнопки «Диагностика» на " +
+      n(g.toggleBottom) + " px" + reach + "; overflow-y: " + (g.overflowY || "?");
+  }
+
   function safeJson(v, max) {
     var s;
     try {
@@ -107,6 +119,8 @@
 
   function create(opts) {
     var pluginVersion = (opts && opts.pluginVersion) || "?";
+    // v1.1.3: the panel's own geometry, read when the report is built (a lost scrollbar shows here)
+    var layoutFn = opts && typeof opts.layout === "function" ? opts.layout : null;
     var entries = [];
     var info = {
       host: null,
@@ -186,7 +200,15 @@
           "; ядро: " + (info.core || "?"),
         "Photoshop: " + (h.photoshop || "?") + "; UXP: " + (h.uxp || "?") +
           "; ОС: " + (h.os || "?") + "; язык: " + (h.locale || "?")
-      ];
+      ].concat(layoutLines());
+    }
+
+    function layoutLines() {
+      if (!layoutFn) return [];
+      var g = null;
+      try { g = layoutFn(); } catch (e) { return ["Панель: не удалось измерить (" + (e && e.message) + ")"]; }
+      if (!g) return [];
+      return ["Панель: " + layoutText(g)];
     }
 
     function targetLines() {
@@ -330,5 +352,5 @@
     };
   }
 
-  return { create: create, safeJson: safeJson, fmtMB: fmtMB, fmtMs: fmtMs, fmtSec: fmtSec, applyParts: applyParts, summaryLines: summaryLines };
+  return { create: create, safeJson: safeJson, fmtMB: fmtMB, fmtMs: fmtMs, fmtSec: fmtSec, applyParts: applyParts, summaryLines: summaryLines, layoutText: layoutText };
 });

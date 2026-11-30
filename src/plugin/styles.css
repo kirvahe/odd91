@@ -39,13 +39,23 @@ body {
 
 /* v1.1.1 (Ilya): UXP panels do not scroll on their own, so a short panel cut off the bottom
    (Применить, Диагностика). The app box takes the panel height and scrolls; UXP needs an
-   explicit height for overflow to work. */
+   explicit height for overflow to work.
+   v1.1.3 (Ilya, Photoshop 24.7 on Windows): with `overflow-y: auto` the scrolling was gone in
+   v1.1.2 and the bottom of the panel could not be reached. Assumption, NOT verified in Photoshop:
+   v1.1.2 made the panel shorter at its first layout (seven elements that never hid now hide),
+   it fitted, the box went into the non-scrolling state, and when the content grew afterwards
+   (the saved open «Диагностика» block, texts set by the script) it did not switch to scrolling.
+   `scroll` keeps the box a scroll container at every size, so there is no switch to miss; the
+   scrollbar's lane is always reserved (Photoshop draws it blank when nothing scrolls), and the
+   width no longer changes when the bar appears. The right padding is smaller because the lane
+   already separates the content from the edge (at the minimum width of 260 px the number
+   fields would otherwise be cut). The journal logs the box's geometry when it changes. */
 .app {
   box-sizing: border-box;
   height: 100vh;
   overflow-x: hidden;
-  overflow-y: auto;
-  padding: 8px 10px 16px 10px;
+  overflow-y: scroll;
+  padding: 8px 4px 16px 10px;
 }
 
 .section {

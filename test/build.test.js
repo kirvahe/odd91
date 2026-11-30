@@ -69,7 +69,7 @@ function checkPackage(dir, entries) {
   assert.equal(m.manifestVersion, 5);
   assert.equal(m.id, ID);
   assert.equal(m.name, "Halation");
-  assert.equal(m.version, "1.1.2");
+  assert.equal(m.version, "1.1.3");
   assert.equal(m.version, PKG.version);
   assert.equal(m.main, "index.html");
   assert.equal(typeof m.host, "object");
@@ -197,4 +197,25 @@ test("styles: the hiding rule is the last one and wins over every class that set
   }
   // the old always-visible report field is gone from the markup
   assert.ok(!/<textarea/.test(html), "no <textarea> in index.html: the fallback field is created on a clipboard failure only");
+});
+
+// v1.1.3 (Ilya, Photoshop 24.7 on Windows): with `overflow-y: auto` the panel lost its scrollbar in
+// v1.1.2. Assumed cause (not verified in Photoshop): the content outgrew a first layout that fitted. The scroll box must stay a scroll
+// container at every size, with an explicit height (UXP scrolls nothing without one).
+test("styles: the panel's scroll box is always scrollable and has an explicit height", () => {
+  const css = fs.readFileSync(path.join(ROOT, "src", "plugin", "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  const app = rules.filter((r) => r.sel.split(",").map((x) => x.trim()).includes(".app"));
+  assert.equal(app.length, 1, "one rule for .app");
+  assert.match(app[0].body, /overflow-y:\s*scroll;/);
+  assert.match(app[0].body, /height:\s*100vh;/);
+  assert.ok(!/overflow(-y)?:\s*(auto|visible|hidden)/.test(app[0].body.replace(/overflow-x:\s*hidden;/, "")), app[0].body);
+  // nothing else may turn the box back into a non-scrolling one (`div.app`, `#app`, `body .app` too)
+  for (const r of rules) {
+    if (r.sel.split(",").some((x) => /(\.app|#app)(?![\w-])/.test(x)) && r !== app[0]) {
+      assert.ok(!/overflow/.test(r.body), "another rule touches the scroll box's overflow: " + r.sel);
+    }
+  }
+  const html = fs.readFileSync(path.join(ROOT, "src", "plugin", "index.html"), "utf8");
+  assert.match(html, /<div id="app" class="app">/);
 });
