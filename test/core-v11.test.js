@@ -43,20 +43,33 @@ test('threshold: sources below it do not glow, sources above do', () => {
   assert.ok(on[nearLamp] > 0, 'the lamp still glows');
 });
 
-test('threshold weight: smoothstep on the brightest channel, step when softness is 0, white always 1', () => {
+test('threshold weight: smoothstep on the pixel brightness, step when softness is 0, white always 1', () => {
+  // v1.1.4: one table by code sum R+G+B (766 entries), entry S = weight of code S/3.
   const tab = S.weightTable({ threshold: 128, softness: 64 });
-  assert.equal(tab.length, 256);
+  assert.equal(tab.length, 766);
   let prev = -1;
   for (const v of tab) { assert.ok(v >= prev - 1e-7); prev = v; }
-  const phys = S.physics({ threshold: 128, softness: 64 });
+  // 'max' (v1.1.0-1.1.3): the brightest channel
+  const phys = S.physics({ threshold: 128, softness: 64, thresholdBy: 'max' });
   assert.equal(S.pixelWeight(phys, 80, 80, 80), 0);
-  assert.equal(S.pixelWeight(phys, 170, 10, 10), 1, 'a saturated red pixel counts by its red channel');
+  assert.equal(S.pixelWeight(phys, 170, 10, 10), 1, 'max: a saturated red pixel counts by its red channel');
   assert.ok(Math.abs(S.pixelWeight(phys, 128, 0, 0) - 0.5) < 1e-6);
-  const hard = S.physics({ threshold: 128, softness: 0 });
+  const hard = S.physics({ threshold: 128, softness: 0, thresholdBy: 'max' });
   assert.equal(S.pixelWeight(hard, 127, 127, 127), 0);
   assert.equal(S.pixelWeight(hard, 128, 0, 0), 1);
-  const top = S.physics({ threshold: 250, softness: 40 });
-  assert.equal(S.pixelWeight(top, 255, 255, 255), 1, 'the window is clamped to 255');
+  // 'mean' (default): (R+G+B)/3
+  const mean = S.physics({ threshold: 128, softness: 64 });
+  assert.equal(mean.byMax, false);
+  assert.equal(S.pixelWeight(mean, 170, 10, 10), 0, 'mean: 170,10,10 is code 63');
+  assert.ok(Math.abs(S.pixelWeight(mean, 128, 128, 128) - 0.5) < 1e-6);
+  assert.equal(S.pixelWeight(mean, 255, 255, 0), 1, 'mean: yellow is code 170, above the window 96..160');
+  const hardMean = S.physics({ threshold: 128, softness: 0 });
+  assert.equal(S.pixelWeight(hardMean, 128, 128, 127), 0);
+  assert.equal(S.pixelWeight(hardMean, 128, 128, 128), 1);
+  for (const by of ['mean', 'max']) {
+    const top = S.physics({ threshold: 250, softness: 40, thresholdBy: by });
+    assert.equal(S.pixelWeight(top, 255, 255, 255), 1, by + ': the window is clamped to 255');
+  }
   assert.equal(S.weightTable({ threshold: 0 }), null);
 });
 

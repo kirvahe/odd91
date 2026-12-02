@@ -8,7 +8,7 @@ const V = require('./preview');
 const PR = require('./presets');
 
 module.exports = {
-  VERSION: '1.1.3',
+  VERSION: '1.1.4',
   DEFAULTS: S.DEFAULTS,
   normalizeSettings: S.normalizeSettings,
   defaultCurvePoints: T.defaultCurvePoints,
@@ -24,6 +24,7 @@ module.exports = {
   LAMBDA_FRACTION: S.LAMBDA_FRACTION,
   haloRadiusFactors: S.haloRadiusFactors,
   haloRadii: S.haloRadii,
+  thresholdWindow: S.thresholdWindow,
   speedProbe: require('./probe').speedProbe,
   createPreviewBuilder: V.createPreviewBuilder,
   renderPreview: V.renderPreview,

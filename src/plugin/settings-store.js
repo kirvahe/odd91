@@ -82,12 +82,16 @@
         error = error || new Error("Неизвестная версия схемы настроек: " + (parsed && parsed.schema));
         parsed = null;
       }
+      var rawSettings = parsed && parsed.settings && typeof parsed.settings === "object" ? parsed.settings : null;
       return {
         settings: normalize(parsed ? parsed.settings : {}),
         ui: sanitizeUi(parsed ? parsed.ui : null),
         error: error,
         fromStorage: !!parsed,
-        migratedFrom: migratedFrom
+        migratedFrom: migratedFrom,
+        // v1.1.4: saved before the threshold measure existed, with a threshold on: the same
+        // numbers now count by the mean of the channels (the panel says so once).
+        thresholdByChanged: !!rawSettings && Number(rawSettings.threshold) > 0 && rawSettings.thresholdBy === undefined
       };
     }
 
@@ -125,6 +129,24 @@
       return out;
     }
 
+    /** v1.1.4: presets saved with a threshold before thresholdBy existed count by the mean now;
+     *  write them back with the field so this happens (and is reported) once. Returns true when
+     *  any preset was affected. */
+    function migratePresetsMeasure() {
+      var parsed = null;
+      try {
+        parsed = readJson(presetsKey);
+      } catch (e) {
+        return false;
+      }
+      if (!parsed || parsed.schema !== PRESETS_SCHEMA || !Array.isArray(parsed.presets)) return false;
+      var affected = parsed.presets.some(function (p) {
+        return p && p.settings && typeof p.settings === "object" && Number(p.settings.threshold) > 0 && p.settings.thresholdBy === undefined;
+      });
+      if (affected) writePresets(loadPresets());
+      return affected;
+    }
+
     function writePresets(list) {
       if (!storage) return false;
       try {
@@ -155,7 +177,7 @@
       return { ok: ok, presets: list };
     }
 
-    return { load: load, save: save, key: key, loadPresets: loadPresets, savePreset: savePreset, deletePreset: deletePreset };
+    return { load: load, save: save, key: key, loadPresets: loadPresets, savePreset: savePreset, deletePreset: deletePreset, migratePresetsMeasure: migratePresetsMeasure };
   }
 
   return {

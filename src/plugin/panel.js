@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  var PLUGIN_VERSION = "1.1.3"; // checked against manifest.json by tools/build-ccx.mjs
+  var PLUGIN_VERSION = "1.1.4"; // checked against manifest.json by tools/build-ccx.mjs
   var PANEL_ID = "halationPanel";
   var PREVIEW_MAX_SIDE = 500;
   // Two-stage preview (src/core/API.md): a half-size draft while something moves,
@@ -384,6 +384,7 @@
     // review v1.1 С5: above 100 % thin dark details next to light ones glow too
     show($("strength-hint"), s.strength > 100);
     renderBlurHint();
+    renderThresholdHint();
     for (var id in NUMBER_FIELDS) {
       if (Object.prototype.hasOwnProperty.call(NUMBER_FIELDS, id)) setField(id, NUMBER_FIELDS[id].text(s));
     }
@@ -434,6 +435,37 @@
   function renderReinhard() {
     $("reinhard-slider").value = Math.round(sliderFromLimit(state.settings.reinhardLimit));
     renderReinhardLabels();
+  }
+
+  // v1.1.4: how the threshold measures a pixel, with the actual window in codes.
+  function thresholdHintText(s) {
+    if (!(s.threshold > 0)) {
+      return "Порог 0 — светится всё светлое, насыщенные цвета тоже. Способ счёта действует, когда порог больше 0.";
+    }
+    var win = core.thresholdWindow ? core.thresholdWindow(s) : { e0: s.threshold - s.softness / 2, e1: Math.min(255, s.threshold + s.softness / 2) };
+    // Rounded outwards so the words agree with the weights: a code above e0 already glows a
+    // little (169.5 -> "ярче 169"), full strength is reached at e1 (code review М4).
+    var e0 = Math.floor(win.e0);
+    var e1 = Math.ceil(win.e1);
+    var range;
+    if (win.e0 < 0) range = "любой яркости (даже чёрные — слабо), в полную силу — от " + e1;
+    else if (win.e1 - win.e0 < 1e-9) range = "от " + e1;
+    else range = "ярче " + e0 + ", в полную силу — от " + e1;
+    if (s.thresholdBy === "max") {
+      return "Светятся пиксели, у которых самый яркий канал " + range +
+        ": цветные лампы, неон и стоп-сигналы, но и насыщенные цвета тоже.";
+    }
+    var text = "Светятся пиксели со средней яркостью (R+G+B)/3 " + range +
+      ". Насыщенные цвета — не света: у 230, 10, 10 это 83, у чистого жёлтого 170.";
+    if (win.e0 < 170) text += " Сейчас жёлтый, голубой и пурпурный ещё слегка светятся: они гаснут, когда нижняя граница не ниже 170 (меньше плавность).";
+    return text + " Тёплые и цветные лампы светятся слабее — для них «самому яркому».";
+  }
+  function renderThresholdHint() {
+    $("threshold-hint").textContent = thresholdHintText(state.settings);
+  }
+  function renderThresholdBy() {
+    setRadio($("threshold-by-group"), state.settings.thresholdBy === "max" ? "max" : "mean");
+    renderThresholdHint();
   }
 
   var METHOD_HINTS = {
@@ -1117,6 +1149,9 @@
     var next = {};
     for (var k in settings) if (Object.prototype.hasOwnProperty.call(settings, k)) next[k] = settings[k];
     if (opts && opts.keepCurve) next.curvePoints = state.settings.curvePoints;
+    // v1.1.4: settings without a threshold (a look, a layer made without one) say nothing about
+    // the measure: keep the user's choice instead of resetting it to the default.
+    if (!(Number(next.threshold) > 0)) next.thresholdBy = state.settings.thresholdBy;
     state.settings = core.normalizeSettings(next);
     if (state.editor) state.editor.setPoints(state.settings.curvePoints, { silent: true });
     applyStateToControls();
@@ -1503,6 +1538,14 @@
       renderMethod();
     });
 
+    $("threshold-by-group").addEventListener("change", function (e) {
+      var v = radioValue($("threshold-by-group"), e);
+      if (v !== "mean" && v !== "max") return;
+      updateSettings({ thresholdBy: v });
+      renderThresholdBy();
+      setMessage("threshold-message", ""); // the one-time notice has done its job (code review М2)
+    });
+
     function reinhardHandler(stage) {
       updateSettings({ reinhardLimit: limitFromSlider($("reinhard-slider").value) }, stage);
       renderReinhardLabels();
@@ -1654,6 +1697,7 @@
     renderMode();
     renderMethod();
     renderSliders();
+    renderThresholdBy();
     renderColor();
     syncHsvSliders();
     renderView();
@@ -1690,6 +1734,15 @@
       state.settings = loaded.settings;
       state.ui = loaded.ui;
       if (loaded.error) diag.log("Сохранённые настройки не прочитаны, взяты значения по умолчанию: " + loaded.error.message);
+      // v1.1.4: settings or presets saved with a threshold before the measure existed now count
+      // by the mean. Said once: both are written back with the field right away.
+      var presetsChanged = state.store.migratePresetsMeasure ? state.store.migratePresetsMeasure() : false;
+      if (loaded.thresholdByChanged) state.store.save(state.settings, state.ui);
+      if (loaded.thresholdByChanged || presetsChanged) {
+        state.thresholdNotice = "Порог теперь считается по сумме каналов (R+G+B)/3: насыщенные цвета светятся слабее или не светятся совсем (подробно — в подсказке под порогом). Прежний способ — «Считать по: самому яркому». " +
+          (presetsChanged ? "Пресеты с порогом, сохранённые раньше, тоже считаются по сумме." : "");
+        diag.log("Сохранённые настройки или пресеты с порогом: способ счёта стал «по сумме каналов»");
+      }
       if (loaded.migratedFrom) {
         // v1.0 record: blur 0..100 became blurMul; keep the converted values right away.
         state.store.save(state.settings, state.ui);
@@ -1717,6 +1770,7 @@
       state.lastWindowWidth = typeof window.innerWidth === "number" ? window.innerWidth : null;
       createEditor();
       applyStateToControls();
+      if (state.thresholdNotice) setMessage("threshold-message", state.thresholdNotice);
       applyTheme();
       watchTheme();
       if (state.bridge) state.bridge.watchChanges(onDocChange);

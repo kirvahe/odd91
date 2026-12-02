@@ -9,7 +9,7 @@ import { runApply, fillStrip } from './scenes.mjs';
 const require = createRequire(import.meta.url);
 const core = require('../src/core/index.js');
 const sizes = process.argv.slice(2).length ? process.argv.slice(2) : ['6000x4000', '6240x4160', '8256x5504'];
-const ILYA = { model: 'excess', mode: 'reinhard', reinhardLimit: 1.0494, color: [255, 144, 39], blurMul: 0.1456, strength: 100, threshold: 202, softness: 32 };
+const ILYA = { model: 'excess', mode: 'reinhard', reinhardLimit: 1.0494, color: [255, 144, 39], blurMul: 0.1456, strength: 100, threshold: 202, softness: 32, thresholdBy: 'max' }; // v1.1.4: the brightest channel keeps the old workload (more sources than by the mean)
 const CASES = [
   ['lamps', 'x1', { strength: 30, blurMul: 1 }],
   ['lamps', 'x0.5', { strength: 30, blurMul: 0.5 }],
@@ -18,6 +18,7 @@ const CASES = [
   ['lamps', 'x0.03', { strength: 30, blurMul: 0.03 }],
   ['night', 'Ilya x1', Object.assign({}, ILYA, { blurMul: 1 })],
   ['night', 'Ilya x0.15', ILYA],
+  ['night', 'Ilya x0.15, mean', Object.assign({}, ILYA, { thresholdBy: 'mean' })], // v1.1.4 default measure
 ];
 
 console.log(`node ${process.version}, ${process.execArgv.includes('--jitless') ? 'jitless' : 'JIT'}`);

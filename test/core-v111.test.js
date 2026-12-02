@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../src/core');
 const ref = require('./helpers/core-v110');
+const { assertSameBytes, asMax } = require('./helpers/bytes');
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -100,7 +101,7 @@ test('fine path: at most 1 code on at most 1e-5 of the values against v1.1.0', (
     const d = scene(W, H, 7, comps);
     const p = core.createProcessor(Object.assign({ width: W, height: H, settings: s }, lv));
     assert.ok(p.fineRadius > 0, name + ': the fine path must be engaged');
-    const a = core.processImage(d, W, H, comps, s, lv);
+    const a = core.processImage(d, W, H, comps, asMax(s), lv);
     const b = ref.processImage(d, W, H, comps, s, lv);
     assertClose(compare(a, b), a.length, name);
   }
@@ -112,7 +113,7 @@ test('fine path: widths that are not a multiple of the 16-column tile, and narro
   for (const [w, h] of [[637, 211], [15, 33]]) {
     for (const [name, s, lv, comps] of picks) {
       const d = scene(w, h, 17, comps);
-      const a = core.processImage(d, w, h, comps, s, lv);
+      const a = core.processImage(d, w, h, comps, asMax(s), lv);
       assertClose(compare(a, ref.processImage(d, w, h, comps, s, lv)), a.length, `${w}x${h} ${name}`);
     }
   }
@@ -122,7 +123,7 @@ test('halo-only view keeps matching v1.1.0', () => {
   for (const [name, s, lv, comps] of [CASES[0], CASES[2], CASES[7]]) {
     const d = scene(W, H, 11, comps);
     const o = Object.assign({ view: 'halo' }, lv);
-    const c = compare(core.processImage(d, W, H, comps, s, o), ref.processImage(d, W, H, comps, s, o));
+    const c = compare(core.processImage(d, W, H, comps, asMax(s), o), ref.processImage(d, W, H, comps, s, o));
     assert.ok(c.max <= 1 && c.frac <= 1e-5, `${name}: ${c.n} values differ (max ${c.max})`);
   }
 });
@@ -142,18 +143,19 @@ test('no fine Gaussians: bit-identical to v1.1.0 (unrolled pass 2 keeps the arit
     for (const s of variants) {
       const p = core.createProcessor(Object.assign({ width: W, height: H, settings: s }, L1));
       assert.equal(p.fineRadius, 0);
-      assert.deepEqual(core.processImage(d, W, H, comps, s, L1), ref.processImage(d, W, H, comps, s, L1), JSON.stringify(s));
+      assertSameBytes(core.processImage(d, W, H, comps, asMax(s), L1), ref.processImage(d, W, H, comps, s, L1), JSON.stringify(s));
     }
   }
 });
 
 test('zero-skip under a threshold is exact: same bytes as computing every tile', () => {
-  const sets = [
+  const base = [
     ILYA,
     { strength: 400, blurMul: 0.1, threshold: 120, softness: 40 },
     { strength: 100, blurMul: 0.6, threshold: 250, softness: 0 },
     { strength: 100, blurMul: 0.15, threshold: 255, softness: 0 }, // almost nothing emits
   ];
+  const sets = base.concat(base.map(asMax)); // v1.1.4: both threshold measures
   for (const [w, h] of [[W, H], [637, 211], [15, 33]]) {
     for (const comps of [3, 4]) {
       const d = scene(w, h, 5, comps);
@@ -162,7 +164,7 @@ test('zero-skip under a threshold is exact: same bytes as computing every tile',
           const o = Object.assign({ stripRows }, L2);
           const skip = core.processImage(d, w, h, comps, s, o);
           const full = core.processImage(d, w, h, comps, s, Object.assign({ _noSkip: true }, o));
-          assert.deepEqual(skip, full, `${w}x${h} ${JSON.stringify(s)} comps ${comps} rows ${stripRows}`);
+          assertSameBytes(skip, full, `${w}x${h} ${JSON.stringify(s)} comps ${comps} rows ${stripRows}`);
         }
       }
     }
@@ -175,8 +177,8 @@ test('fine path at level 2: result independent of strip height', () => {
     const a = core.processImage(d, W, H, comps, s, Object.assign({ stripRows: 7 }, L2));
     const b = core.processImage(d, W, H, comps, s, Object.assign({ stripRows: 64 }, L2));
     const c = core.processImage(d, W, H, comps, s, L2);
-    assert.deepEqual(a, c);
-    assert.deepEqual(b, c);
+    assertSameBytes(a, c, 'strip 7');
+    assertSameBytes(b, c, 'strip 64');
   }
 });
 

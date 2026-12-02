@@ -31,8 +31,9 @@ const DEFAULTS = Object.freeze({
   color: Object.freeze(DEFAULT_COLOR.slice()),
   blurMul: 1,            // 0.01 .. 4
   strength: 30,          // percent, 0 .. 400
-  threshold: 0,          // display-luminance code 0..255; 0 = every pixel emits
+  threshold: 0,          // code 0..255 of the pixel's brightness (see thresholdBy); 0 = every pixel emits
   softness: 32,          // transition width in codes
+  thresholdBy: 'mean',   // v1.1.4: 'mean' = (R+G+B)/3, 'max' = brightest channel (v1.1.0-1.1.3)
   radii: Object.freeze([1, 1, 1]),
 });
 
@@ -127,6 +128,7 @@ function normalizeSettings(partial) {
     reinhardLimit: clampNum(s.reinhardLimit, 1.01, 4, 1.1),
     threshold: clampNum(s.threshold, 0, 255, 0),
     softness: clampNum(s.softness, 0, 255, 32),
+    thresholdBy: s.thresholdBy === 'max' ? 'max' : 'mean',
     radii,
   };
 }
@@ -138,26 +140,53 @@ function buildLutIn(settings) {
   return T.lutFromPoints(s.curvePoints);
 }
 
-// Source weight by the brightest channel: w = smoothstep(e0, e1, max(R, G, B)) in codes, with
-// e1 = min(255, t + s/2) so white always has weight 1. Brightest channel rather than luminance:
-// saturated red/orange sources (neon, stop lights) halate the most on film. 256 entries by code.
-// Returns null when the threshold is off (w = 1 everywhere).
+// Window of the source threshold in codes: weight 0 up to e0, full weight from e1. e1 is clamped
+// to 255 so white always has weight 1.
+function thresholdWindow(settings) {
+  const s = normalizeSettings(settings);
+  const e1 = Math.min(255, s.threshold + s.softness / 2);
+  const e0 = Math.min(s.threshold - s.softness / 2, e1);
+  return { e0, e1 };
+}
+
+// Source weight w = smoothstep(e0, e1, v), where v is the pixel's brightness in codes:
+//  'mean' (v1.1.4 default) v = (R + G + B) / 3: saturated colours are not highlights, so a
+//         saturated red 230,10,10 (v = 83) does not emit; on grey it equals the old measure;
+//  'max'  v = max(R, G, B) (v1.1.0-1.1.3): coloured lamps, neon and stop lights emit, and so do
+//         saturated colours.
+// One table of 766 entries indexed by the code sum S = R + G + B: entry S is the weight of code
+// S / 3. 'mean' reads it at R + G + B, 'max' at 3 * max(R, G, B) (bit-identical to the old
+// 256-entry table: 3c / 3 is exactly c). Returns null when the threshold is off (w = 1).
 function weightTable(settings) {
   const s = normalizeSettings(settings);
   if (!(s.threshold > 0)) return null;
-  const tab = new Float32Array(256);
-  const e1 = Math.min(255, s.threshold + s.softness / 2);
-  const e0 = Math.min(s.threshold - s.softness / 2, e1);
-  for (let c = 0; c < 256; c++) {
+  const tab = new Float32Array(766);
+  const { e0, e1 } = thresholdWindow(s);
+  for (let sum = 0; sum < 766; sum++) {
+    const c = sum / 3;
     let w;
     if (e1 - e0 < 1e-9) w = c >= s.threshold ? 1 : 0;
     else {
       const t = Math.min(1, Math.max(0, (c - e0) / (e1 - e0)));
       w = t * t * (3 - 2 * t);
     }
-    tab[c] = w;
+    tab[sum] = w;
   }
   return tab;
+}
+
+// Weight-table index of a pixel from its 8-bit codes.
+function weightIndex(byMax, r, g, b) {
+  return byMax ? 3 * (r > g ? (r > b ? r : b) : g > b ? g : b) : r + g + b;
+}
+
+// Weight at a fractional code sum 0..765 (preview blocks), interpolated (1 when off).
+function sumWeight(phys, sum) {
+  const tab = phys.wTab;
+  if (!tab) return 1;
+  const i = sum >= 765 ? 764 : sum <= 0 ? 0 : sum | 0;
+  const f = Math.min(1, Math.max(0, sum - i));
+  return tab[i] + f * (tab[i + 1] - tab[i]);
 }
 
 // Per-channel list of Gaussians {sigma, weight, wide}. sigma is in pixels of a grid where
@@ -229,22 +258,20 @@ function physics(settings) {
   const g = colorGains(s.color);
   const A = strengthToA(s.strength);
   const a = [A * g[0], A * g[1], A * g[2]];
-  return { s, A, a, inv: a.map((x) => 1 / (1 + x)), excess: s.model === 'excess', wTab: weightTable(s) };
+  return { s, A, a, inv: a.map((x) => 1 / (1 + x)), excess: s.model === 'excess', wTab: weightTable(s), byMax: s.thresholdBy === 'max' };
 }
 
 // Weight of a pixel from its 8-bit codes (1 when the threshold is off).
 function pixelWeight(phys, r, g, b) {
   if (!phys.wTab) return 1;
-  return phys.wTab[r > g ? (r > b ? r : b) : g > b ? g : b];
+  return phys.wTab[weightIndex(phys.byMax, r, g, b)];
 }
 
-// Weight from the brightest channel given as sRGB-linear light (preview blocks), interpolated.
-function linearWeight(phys, linMax) {
+// Weight of a code given as sRGB-linear light, interpolated: the weight of a grey pixel of that
+// light (both measures agree on grey). Kept for API compatibility; the preview uses sumWeight.
+function linearWeight(phys, lin) {
   if (!phys.wTab) return 1;
-  const code = T.linearToSrgb(linMax) * 255;
-  const i = code >= 255 ? 254 : code <= 0 ? 0 : code | 0;
-  const f = Math.min(1, Math.max(0, code - i));
-  return phys.wTab[i] + f * (phys.wTab[i + 1] - phys.wTab[i]);
+  return sumWeight(phys, 3 * T.linearToSrgb(lin) * 255);
 }
 
 // Output linear light of one channel (reference implementation; hot loops inline this).
@@ -288,6 +315,9 @@ module.exports = {
   colorGains,
   buildLutIn,
   weightTable,
+  thresholdWindow,
+  weightIndex,
+  sumWeight,
   kernelGaussians,
   loupeMargin,
   physics,

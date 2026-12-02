@@ -160,7 +160,15 @@
         <sp-slider id="softness-slider" class="slider" min="0" max="255" value="32" show-value="false"></sp-slider>
         <sp-textfield id="softness-field" class="field field-num" value="32"></sp-textfield>
       </div>
-      <sp-detail class="hint">0 — светятся все светлые места. Выше порог — светятся только пиксели, у которых самый яркий канал выше порога.</sp-detail>
+      <div class="row">
+        <sp-label class="row-label">Считать по:</sp-label>
+        <sp-radio-group id="threshold-by-group" name="thresholdBy">
+          <sp-radio value="mean" checked>сумме каналов</sp-radio>
+          <sp-radio value="max">самому яркому</sp-radio>
+        </sp-radio-group>
+      </div>
+      <sp-detail id="threshold-hint" class="hint">Порог 0 — светится всё светлое, насыщенные цвета тоже. Способ счёта действует, когда порог больше 0.</sp-detail>
+      <div id="threshold-message" class="message message-warn is-hidden"></div>
     </div>
 
     <!-- Предпросмотр -->

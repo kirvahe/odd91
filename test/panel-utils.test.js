@@ -235,3 +235,43 @@ test("diagnostics v1.1.3: the panel's geometry is read when the report is built;
   const none = Diagnostics.create({ pluginVersion: "1.1.3" });
   assert.ok(!none.report().includes("Панель:"));
 });
+
+test("settings v1.1.4: a saved threshold without a measure is flagged once and counts by the mean; a saved 'max' survives", () => {
+  const old = { schema: Store.SCHEMA, settings: { strength: 50, threshold: 220, softness: 130 }, ui: {} };
+  const storage = memoryStorage({ [Store.KEY]: JSON.stringify(old) });
+  const store = Store.create({ storage, core });
+  const a = store.load();
+  assert.equal(a.thresholdByChanged, true);
+  assert.equal(a.settings.thresholdBy, "mean");
+  store.save(a.settings, a.ui);
+  assert.equal(store.load().thresholdByChanged, false, "saved with the field: no second notice");
+  // no threshold: nothing changes, no notice
+  const off = memoryStorage({ [Store.KEY]: JSON.stringify({ schema: Store.SCHEMA, settings: { strength: 50 }, ui: {} }) });
+  assert.equal(Store.create({ storage: off, core }).load().thresholdByChanged, false);
+  // the brightest channel chosen by the user is kept across launches
+  store.save(core.normalizeSettings({ threshold: 200, thresholdBy: "max" }), a.ui);
+  const b = store.load();
+  assert.equal(b.settings.thresholdBy, "max");
+  assert.equal(b.thresholdByChanged, false);
+  // presets saved before v1.1.4 carry no field: they count by the mean
+  store.savePreset("Старый", { threshold: 220, softness: 130 });
+  const raw = JSON.parse(storage.raw.get(Store.PRESETS_KEY));
+  raw.presets.forEach((p) => { delete p.settings.thresholdBy; });
+  storage.setItem(Store.PRESETS_KEY, JSON.stringify(raw));
+  assert.equal(core.normalizeSettings(store.loadPresets()[0].settings).thresholdBy, "mean");
+});
+
+test("settings v1.1.4: old presets with a threshold are written back with the measure, once", () => {
+  const raw = { schema: 1, presets: [
+    { name: "Ночь", settings: { threshold: 202, softness: 32 } },
+    { name: "Мягко", settings: { strength: 30 } },
+    { name: "Неон", settings: { threshold: 230, thresholdBy: "max" } },
+  ] };
+  const storage = memoryStorage({ [Store.PRESETS_KEY]: JSON.stringify(raw) });
+  const store = Store.create({ storage, core });
+  assert.equal(store.migratePresetsMeasure(), true);
+  const by = Object.fromEntries(JSON.parse(storage.raw.get(Store.PRESETS_KEY)).presets.map((p) => [p.name, p.settings.thresholdBy]));
+  assert.deepEqual(by, { "Мягко": "mean", "Неон": "max", "Ночь": "mean" });
+  assert.equal(store.migratePresetsMeasure(), false, "nothing left to migrate");
+  assert.equal(Store.create({ storage: memoryStorage(), core }).migratePresetsMeasure(), false, "no presets");
+});

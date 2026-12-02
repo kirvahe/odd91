@@ -91,7 +91,10 @@ function createProcessor(opts) {
   const haloView = opts.view === 'halo';
   const identity = phys.A === 0 && !haloView;
   const ex = phys.excess;
-  const WT = phys.wTab; // source weights by brightest-channel code, or null (threshold off)
+  // Source weights by code sum R+G+B (766 entries), or null (threshold off). 'mean' reads entry
+  // R+G+B, 'max' entry 3*max(R,G,B) (settings.weightTable); the choice is fixed for the whole run.
+  const WT = phys.wTab;
+  const BYMAX = phys.byMax;
 
   const b = opts.baseLevel != null ? opts.baseLevel | 0 : autoBaseLevel(w, h);
   const scale = 1 << b;
@@ -210,7 +213,7 @@ function createProcessor(opts) {
           const r = data[p];
           const g = data[p + 1];
           const bl = data[p + 2];
-          let k = WT[r > g ? (r > bl ? r : bl) : g > bl ? g : bl];
+          let k = WT[BYMAX ? 3 * (r > g ? (r > bl ? r : bl) : g > bl ? g : bl) : r + g + bl];
           if (comps === 4) k *= ALPHA[data[p + 3]];
           const bi = brow + (x >> b) * 3;
           base[bi] += lut[r] * k;
@@ -431,7 +434,7 @@ function createProcessor(opts) {
           const r = data[p];
           const g = data[p + 1];
           const bl = data[p + 2];
-          let k = WT ? WT[r > g ? (r > bl ? r : bl) : g > bl ? g : bl] : 1;
+          let k = WT ? WT[BYMAX ? 3 * (r > g ? (r > bl ? r : bl) : g > bl ? g : bl) : r + g + bl] : 1;
           if (comps === 4) k *= ALPHA[data[p + 3]];
           src[o] = lut[r] * k;
           src[o + 1] = lut[g] * k;
@@ -564,7 +567,7 @@ function createProcessor(opts) {
         const r = data[p];
         const g = data[p + 1];
         const bl = data[p + 2];
-        let k = WT ? WT[r > g ? (r > bl ? r : bl) : g > bl ? g : bl] : 1;
+        let k = WT ? WT[BYMAX ? 3 * (r > g ? (r > bl ? r : bl) : g > bl ? g : bl) : r + g + bl] : 1;
         if (comps === 4) k *= ALPHA[data[p + 3]];
         src[o] = lut[r] * k;
         src[o + p1] = lut[g] * k;

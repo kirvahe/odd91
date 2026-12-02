@@ -24,7 +24,7 @@ const ref = require('../test/helpers/core-v110/index.js');
 const W = 6240;
 const H = 832;
 const LV = { docLongSide: 6240, baseLevel: 2 };
-const ILYA = { model: 'excess', mode: 'reinhard', reinhardLimit: 1.0494, color: [255, 144, 39], blurMul: 0.1456, strength: 100, threshold: 202, softness: 32 };
+const ILYA = { model: 'excess', mode: 'reinhard', reinhardLimit: 1.0494, color: [255, 144, 39], blurMul: 0.1456, strength: 100, threshold: 202, softness: 32, thresholdBy: 'max' }; // v1.1.4: the brightest channel keeps the old workload (more sources than by the mean)
 
 // Bounds lie between the two versions (Apple M2 Pro, Node 24, 2026-11-26).
 // Small / x1, v1.1.1 vs v1.1.0: lamps x0.1 5.7-6.7 / 11.6; lamps x0.5 3.2-3.5 / 5.4;

@@ -19,8 +19,9 @@ All images are chunky 8-bit: `Uint8Array`, row-major, `components` = 3 (RGB) or 
   color: [r, g, b],                // glow color, sRGB 0..255; default [255, 144, 39]
   blurMul: 1,                      // 0.01..4 (legacy `blur` 0..100 accepted and converted)
   strength: 30,                    // percent 0..400
-  threshold: 0,                    // 0..255 on the brightest channel; 0 = off
+  threshold: 0,                    // 0..255 on the pixel's brightness (see thresholdBy); 0 = off
   softness: 32,                    // 0..255, width of the smooth transition
+  thresholdBy: "mean",             // v1.1.4: "mean" = (R+G+B)/3, "max" = brightest channel
   radii: [1, 1, 1]                 // per-channel radius factors (advanced / demo only)
 }
 ```
@@ -42,13 +43,14 @@ All images are chunky 8-bit: `Uint8Array`, row-major, `components` = 3 (RGB) or 
 ```js
 const b = core.createPreviewBuilder({ width, height, maxLongSide: 500 });
 b.push(data, components, y0, rows);   // full-width strips of the source, top to bottom
-const proxy = b.finish();             // { width, height, srcWidth, srcHeight, f255, mean, alpha }
+const proxy = b.finish();             // { width, height, srcWidth, srcHeight, f255, mean, alpha, ... }
 const img = core.renderPreview(proxy, settings, view, { docLongSide });
 // view: "before" | "after" | "halo"
 // img = { data: Uint8Array RGB (3 components), width, height }
 ```
 
 - `proxy` stores, per pixel and channel, the fraction of source pixels at 255 (`f255`), their centroid inside the block (`off255`) and the sRGB-linear mean of the rest (`mean`). It does not depend on the curve or any other setting, so rebuild it only on panel show or the "Обновить" button.
+- v1.1.4, for the source threshold: `fWhite` (per block, share of pure white pixels), and per channel `sum255`/`sum255Sd` (mean and standard deviation of the code sum R+G+B of the non-white pixels where the channel is 255), `sumRest`/`sumRestSd` and `maxRest`/`maxRestSd` (code sum and brightest code of the pixels where it is not 255). The weight of each part is taken at mean ± standard deviation. Build proxies only with `createPreviewBuilder` (the draft's `downscaleProxy` keeps these fields); `renderPreview` needs them.
 - **Draft vs full** (measured with `node --jitless` on an M2 Pro, proxy 500×334):
   - `renderPreview(proxy, settings, view, { docLongSide, draft: true })` renders a half-size image in about 0.36 s. Use it while a slider or curve point is being dragged (`input` events, 100 ms debounce).
   - The full render takes about 1.5 s. Run it once the user stops, about 300 ms after the last change or on the `change` event.
@@ -100,9 +102,14 @@ This runs the same processor in one go.
 ### Settings
 - `blurMul`: blur multiplier 0.01..4, default 1. Canonical since v1.1. A legacy `blur` slider value (0..100) is still accepted when `blurMul` is absent and is converted as `2^((blur-50)/25)`. `normalizeSettings` returns `blurMul` and no `blur`.
 - `strength`: percent 0..400, default 30. a_R = (p/100)² up to 100 %, then p/100 (400 % → a = 4).
-- `threshold`: 0..255, default 0 (off). The code of the pixel's **brightest channel** from which it emits halo light. It is the brightest channel rather than luminance because saturated red neon and stop lights halate the most on film.
+- `threshold`: 0..255, default 0 (off). The brightness code from which a pixel emits halo light; how brightness is measured is set by `thresholdBy` (v1.1.4).
+- `thresholdBy` (v1.1.4): `"mean"` (default) or `"max"`.
+  - `"mean"`: `v = (R+G+B)/3`. Saturated colours are not highlights: 230,10,10 is 83, pure yellow/cyan/magenta 170. Asked for by the plugin's tester.
+  - `"max"`: `v = max(R,G,B)`, the only measure of v1.1.0–v1.1.3. Coloured lamps, neon and stop lights emit, and so do saturated colours.
+  - On grey both give the same weight. With `threshold: 0` the measure has no effect.
 - `softness`: 0..255, default 32.
-  - `w = smoothstep(e0, e1, max(R,G,B))` with `e1 = min(255, t + s/2)`, so white always has weight 1.
+  - `w = smoothstep(e0, e1, v)` with `e1 = min(255, t + s/2)`, `e0 = min(t − s/2, e1)`, so white always has weight 1. Saturated colours (mean 170) emit nothing by the mean when `e0 ≥ 170`.
+  - `core.thresholdWindow(settings)` returns `{ e0, e1 }`.
   - The halo source is `w·L·α`.
   - The pixel's own share uses the weight map blurred by the same kernel: `E = H − L·(K∗w)`. Flat fields stay unchanged, and noisy areas near the threshold don't turn into speckle (review v1.1, C4).
 - Strength above 100 % in the excess model: `O = L + E·(1 + (a−1)·E/H)` (review v1.1, C5), so grain is not warmed. Thin dark details inside bright areas still glow at high strength; the remedy is a threshold above the background.
@@ -117,6 +124,7 @@ This runs the same processor in one go.
 - `core.processImage(..., { view: 'halo' })` and `createProcessor({ ..., view: 'halo' })`: output only the halo, encoded through the curve, as the preview's "Только ореол" does. The default view is `'after'`.
 - `core.LOOKS`: an array of `{ id, name, description, settings }`, the built-in starting looks (names in Russian).
 - `core.layerNameFor(settings)`: the result layer name, `"Halation · <short Russian summary> [h1:<token>]"`. It is at most 255 characters, and the token carries the full settings, curve points included.
+  - v1.1.4: with a threshold the token carries `y=a` (mean) or `y=x` (brightest channel), and the summary says «порог Σ t/s» or «порог max t/s». A token with `t=` and no `y=` was made by v1.1.0–v1.1.3 and is read as `"max"`; an unknown `y=` value is read as `"max"` too. Versions before v1.1.4 ignore `y=` and apply the brightest channel.
 - `core.settingsFromLayerName(name)`: settings, or null if the name carries no valid token. `core.isResultLayerName(name)`: true only for exactly "Halation" (v1.0) or a name ending with a parseable ` [h1:…]` token. A user layer such as "Halation glow", or a Photoshop copy ("… copy"), is not a result.
 
 ## v1.1.1 additions (speed; perf plan review 2026-11-26)

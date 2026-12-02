@@ -26,8 +26,10 @@ const LOOKS = Object.freeze([
   Object.freeze({
     id: 'lamps-only',
     name: 'Только лампы',
-    description: 'Светятся только самые яркие источники, остальное изображение не трогается.',
-    settings: Object.freeze({ model: 'excess', mode: 'reinhard', reinhardLimit: 1.02, color: [255, 120, 40], blurMul: 1, strength: 80, threshold: 235, softness: 20 }),
+    description: 'Светятся только самые яркие места, включая цветные лампы и неон: порог по самому яркому каналу.',
+    // v1.1.4: the brightest channel kept explicitly, so the look gives the same result as before
+    // (by the mean, 235/20 leaves only near-white lamps: about a quarter of the halo).
+    settings: Object.freeze({ model: 'excess', mode: 'reinhard', reinhardLimit: 1.02, color: [255, 120, 40], blurMul: 1, strength: 80, threshold: 235, softness: 20, thresholdBy: 'max' }),
   }),
 ]);
 
@@ -57,7 +59,7 @@ function encodeToken(settings, yDigits) {
     'b=' + num(s.blurMul, 4),
   ];
   if (s.mode === 'reinhard') parts.push('L=' + num(s.reinhardLimit, 4));
-  if (s.threshold > 0) parts.push('t=' + num(s.threshold, 4), 'f=' + num(s.softness, 4));
+  if (s.threshold > 0) parts.push('t=' + num(s.threshold, 4), 'f=' + num(s.softness, 4), 'y=' + (s.thresholdBy === 'max' ? 'x' : 'a'));
   if (s.mode === 'curve') parts.push('k=' + s.curvePoints.map((p) => num(p[0], 5) + ',' + num(p[1], yDigits)).join('|'));
   if (s.radii[0] !== 1 || s.radii[1] !== 1 || s.radii[2] !== 1) parts.push('r=' + s.radii.map((r) => num(r, 3)).join(','));
   return TOKEN_PREFIX + parts.join(';');
@@ -84,6 +86,7 @@ function settingsFromToken(token) {
     else if (k === 'L') out.reinhardLimit = Number(v);
     else if (k === 't') out.threshold = Number(v);
     else if (k === 'f') out.softness = Number(v);
+    else if (k === 'y') out.thresholdBy = v === 'a' ? 'mean' : 'max'; // an unknown value: as before v1.1.4
     else if (k === 'k') {
       const pts = v.split('|').map((pt) => pt.split(',').map(Number));
       if (!S.normalizeSettings({}).curvePoints || !require('./transfer').validateCurve(pts).ok) return null;
@@ -92,6 +95,9 @@ function settingsFromToken(token) {
     else if (k === 'r') out.radii = v.split(',').map(Number);
   }
   if (!out.mode) return null;
+  // v1.1.4: a token with a threshold but no y= was made by v1.1.0-1.1.3, i.e. by the brightest
+  // channel; reading it that way repeats the layer's result.
+  if (out.threshold > 0 && !out.thresholdBy) out.thresholdBy = 'max';
   return S.normalizeSettings(out);
 }
 
@@ -105,7 +111,8 @@ function describeSettings(settings) {
     '×' + (s.blurMul < 0.1 ? s.blurMul.toFixed(3) : s.blurMul.toFixed(2)),
     '#' + hex2(s.color[0]) + hex2(s.color[1]) + hex2(s.color[2]),
   ];
-  if (s.threshold > 0) bits.push('порог ' + Math.round(s.threshold) + '/' + Math.round(s.softness));
+  // v1.1.4 marks the measure (a v1.1.0-1.1.3 layer has no mark and used the brightest channel)
+  if (s.threshold > 0) bits.push('порог ' + (s.thresholdBy === 'max' ? 'max ' : 'Σ ') + Math.round(s.threshold) + '/' + Math.round(s.softness));
   return bits.join(' · ');
 }
 

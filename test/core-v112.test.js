@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../src/core');
 const v111 = require('./helpers/core-v111');
+const { assertSameBytes, asMax } = require('./helpers/bytes');
 
 function scene(w, h, seed, comps) {
   let a = seed >>> 0;
@@ -55,10 +56,10 @@ test('v1.1.2 output is bit-identical to v1.1.1 (after and halo views, RGB and RG
       for (const [s, lv] of SETS) {
         for (const view of ['after', 'halo']) {
           const o = Object.assign({ view }, lv);
-          assert.deepEqual(core.processImage(d, w, h, comps, s, o), v111.processImage(d, w, h, comps, s, o), `${w}x${h} comps ${comps} ${view} ${JSON.stringify(s)}`);
+          assertSameBytes(core.processImage(d, w, h, comps, asMax(s), o), v111.processImage(d, w, h, comps, s, o), `${w}x${h} comps ${comps} ${view} ${JSON.stringify(s)}`);
         }
         const o13 = Object.assign({ stripRows: 13 }, lv);
-        assert.deepEqual(core.processImage(d, w, h, comps, s, o13), v111.processImage(d, w, h, comps, s, lv), 'strip height');
+        assertSameBytes(core.processImage(d, w, h, comps, asMax(s), o13), v111.processImage(d, w, h, comps, s, lv), 'strip height');
       }
     }
   }
@@ -129,10 +130,13 @@ test('fine tiles: counted under a threshold only, fewer computed when less of th
     return proc.stats.fineTiles;
   };
   assert.equal(run({ strength: 100, blurMul: 0.15 }), null, 'no threshold: no zero-skip, nothing to count');
-  const low = run({ strength: 100, blurMul: 0.15, threshold: 60, softness: 0 });
-  const high = run({ strength: 100, blurMul: 0.15, threshold: 250, softness: 0 });
+  const low = run(asMax({ strength: 100, blurMul: 0.15, threshold: 60, softness: 0 }));
+  const high = run(asMax({ strength: 100, blurMul: 0.15, threshold: 250, softness: 0 }));
   assert.ok(low.total > 0 && low.total === high.total);
   assert.ok(low.computed <= low.total && high.computed < low.computed && high.computed > 0, JSON.stringify({ low, high }));
+  // v1.1.4: by the mean no warm bokeh disc of this scene reaches 250, so nothing emits at all
+  const mean = run({ strength: 100, blurMul: 0.15, threshold: 250, softness: 0 });
+  assert.ok(mean.total === high.total && mean.computed <= high.computed, JSON.stringify({ high, mean }));
 });
 
 test('an interrupted blur keeps the time of the steps it did (cancel in the middle)', () => {

@@ -516,3 +516,78 @@ test("panel v1.1: migration, presets, exact fields, threshold, loupe, settings f
   assert.equal(state.previewPlan, null);
   assert.equal(state.loupe.raw, null);
 });
+
+test("panel v1.1.4: threshold measure — notice for old settings, toggle, window in the hint, kept on a look without threshold", async () => {
+  const W = 120, H = 80;
+  const saved = { schema: 2, settings: { strength: 50, threshold: 220, softness: 130 }, ui: { view: "after" } };
+  const { dom, panels, storage, ctx } = loadPanel({
+    width: W,
+    height: H,
+    version: "27.1.0",
+    layers: [{ id: 1, name: "Фон", opaque: true, pixels: { left: 0, top: 0, w: W, h: H, data: rgbaNoise(W, H) } }],
+  }, { "dev.halation.photoshop/settings": JSON.stringify(saved) });
+  const core = ctx.HalationCore;
+  panels.halationPanel.show();
+  const state = ctx.HalationPanel.state;
+  await waitFor(() => state.proxy && dom["preview-img"].src, "preview after show");
+
+  // the old record counts by the mean now, says so once and is saved with the field
+  assert.equal(state.settings.thresholdBy, "mean");
+  assert.ok(!dom["threshold-message"].classList.contains("is-hidden"));
+  assert.match(dom["threshold-message"].textContent, /по сумме каналов/);
+  assert.equal(JSON.parse(storage.get("dev.halation.photoshop/settings")).settings.thresholdBy, "mean");
+  // the hint shows the window and warns that the secondaries still glow a little
+  const hint = () => dom["threshold-hint"].textContent;
+  assert.match(hint(), /ярче 155, в полную силу — от 255/);
+  assert.match(hint(), /слегка светятся/);
+  dom["softness-field"].value = "100";
+  dom["softness-field"].dispatch("change");
+  assert.match(hint(), /ярче 170/);
+  assert.doesNotMatch(hint(), /слегка светятся/);
+
+  // toggle to the brightest channel
+  pickRadio(dom["threshold-by-group"], "max");
+  assert.equal(state.settings.thresholdBy, "max");
+  assert.match(hint(), /самый яркий канал/);
+  assert.ok(dom["threshold-message"].classList.contains("is-hidden"), "the one-time notice goes away once the measure is chosen");
+  // window edges are rounded outwards; a window below 0 says that even black glows a little
+  dom["softness-field"].value = "101";
+  dom["softness-field"].dispatch("change");
+  assert.match(hint(), /ярче 169, в полную силу — от 255/);
+  dom["threshold-field"].value = "20";
+  dom["threshold-field"].dispatch("change");
+  dom["softness-field"].value = "80";
+  dom["softness-field"].dispatch("change");
+  assert.match(hint(), /даже чёрные/);
+  dom["threshold-field"].value = "220";
+  dom["threshold-field"].dispatch("change");
+  // a look without a threshold keeps the choice; the lamps look brings its own
+  const items = () => dom["preset-menu"].children;
+  const cine = items().find((it) => it.attrs.value === "look:cinestill-800t");
+  dom["preset-picker"].dispatch("change", { target: cine });
+  dom["btn-preset-load"].dispatch("click");
+  assert.equal(state.settings.threshold, 0);
+  assert.equal(state.settings.thresholdBy, "max", "kept: the look says nothing about it");
+  assert.match(hint(), /Порог 0/);
+  pickRadio(dom["threshold-by-group"], "mean");
+  const lamps = items().find((it) => it.attrs.value === "look:lamps-only");
+  dom["preset-picker"].dispatch("change", { target: lamps });
+  dom["btn-preset-load"].dispatch("click");
+  assert.equal(state.settings.thresholdBy, "max");
+  assert.equal(core.normalizeSettings(state.settings).thresholdBy, "max");
+});
+
+test("panel v1.1.4: presets saved with a threshold before v1.1.4 alone trigger the notice once", async () => {
+  const W = 60, H = 40;
+  const presets = { schema: 1, presets: [{ name: "Ночь", settings: { strength: 60, threshold: 202, softness: 32 } }] };
+  const { dom, panels, storage, ctx } = loadPanel({
+    width: W, height: H, version: "27.1.0",
+    layers: [{ id: 1, name: "Фон", opaque: true, pixels: { left: 0, top: 0, w: W, h: H, data: rgbaNoise(W, H) } }],
+  }, { "dev.halation.photoshop/presets": JSON.stringify(presets) });
+  panels.halationPanel.show();
+  const state = ctx.HalationPanel.state;
+  await waitFor(() => state.proxy && dom["preview-img"].src, "preview after show");
+  assert.ok(!dom["threshold-message"].classList.contains("is-hidden"));
+  assert.match(dom["threshold-message"].textContent, /Пресеты с порогом/);
+  assert.equal(JSON.parse(storage.get("dev.halation.photoshop/presets")).presets[0].settings.thresholdBy, "mean");
+});

@@ -24,6 +24,23 @@ function createPreviewBuilder(opts) {
   const dx255 = new Float32Array(n * 3); // sum of x offsets of 255-pixels from the block centre
   const dy255 = new Float32Array(n * 3);
   const sum = new Float64Array(n * 3);
+  // v1.1.4, for the source threshold (settings-independent). The weight is a property of the
+  // pixel, but the block is split by channel: a warm lamp 255,220,150 has its red in the 255 part
+  // and green/blue in the rest, so each part needs the brightness of its own pixels.
+  //  wht   pure white pixels (255,255,255), per block: they always weigh 1, whatever the window,
+  //        so a neon tube with a white core keeps its glow (code review С1);
+  //  s255/s255q  per channel, the code sum R+G+B of the other pixels where that channel is 255,
+  //        and its square;
+  //  sRest/sRest2, mRest/mRest2  per channel, the code sum and the brightest code of the pixels
+  //        where it is not 255, with their squares: the weight of a mixed block is taken at
+  //        mean +- standard deviation (exact for a half-and-half mix of two brightnesses).
+  const wht = new Float64Array(n);
+  const s255 = new Float64Array(n * 3);
+  const s255q = new Float64Array(n * 3);
+  const sRest = new Float64Array(n * 3);
+  const sRest2 = new Float64Array(n * 3);
+  const mRest = new Float64Array(n * 3);
+  const mRest2 = new Float64Array(n * 3);
   const cnt = new Float32Array(n);
   const asum = new Float32Array(n);
   let anyAlpha = false;
@@ -65,9 +82,18 @@ function createPreviewBuilder(opts) {
             const v2 = data[p + 2];
             const dxa = a * DX[x];
             const dya = a * dy;
-            if (v0 === 255) { c255[b3] += a; dx255[b3] += dxa; dy255[b3] += dya; } else sum[b3] += a * lut[v0];
-            if (v1 === 255) { c255[b3 + 1] += a; dx255[b3 + 1] += dxa; dy255[b3 + 1] += dya; } else sum[b3 + 1] += a * lut[v1];
-            if (v2 === 255) { c255[b3 + 2] += a; dx255[b3 + 2] += dxa; dy255[b3 + 2] += dya; } else sum[b3 + 2] += a * lut[v2];
+            const sv = v0 + v1 + v2;
+            const mv = v0 > v1 ? (v0 > v2 ? v0 : v2) : v1 > v2 ? v1 : v2;
+            const sc = a * sv;
+            const sq = sc * sv;
+            const mc = a * mv;
+            const mq = mc * mv;
+            const s5 = sv === 765 ? 0 : sc; // white goes to wht, not to the 255 part's sums
+            const q5 = sv === 765 ? 0 : sq;
+            if (sv === 765) wht[bi] += a;
+            if (v0 === 255) { c255[b3] += a; dx255[b3] += dxa; dy255[b3] += dya; s255[b3] += s5; s255q[b3] += q5; } else { sum[b3] += a * lut[v0]; sRest[b3] += sc; sRest2[b3] += sq; mRest[b3] += mc; mRest2[b3] += mq; }
+            if (v1 === 255) { c255[b3 + 1] += a; dx255[b3 + 1] += dxa; dy255[b3 + 1] += dya; s255[b3 + 1] += s5; s255q[b3 + 1] += q5; } else { sum[b3 + 1] += a * lut[v1]; sRest[b3 + 1] += sc; sRest2[b3 + 1] += sq; mRest[b3 + 1] += mc; mRest2[b3 + 1] += mq; }
+            if (v2 === 255) { c255[b3 + 2] += a; dx255[b3 + 2] += dxa; dy255[b3 + 2] += dya; s255[b3 + 2] += s5; s255q[b3 + 2] += q5; } else { sum[b3 + 2] += a * lut[v2]; sRest[b3 + 2] += sc; sRest2[b3 + 2] += sq; mRest[b3 + 2] += mc; mRest2[b3 + 2] += mq; }
           }
           p += comps;
         }
@@ -78,11 +104,19 @@ function createPreviewBuilder(opts) {
       const mean = new Float32Array(n * 3);
       const off255 = new Float32Array(n * 6); // centroid offset of 255-pixels, proxy px: (ox, oy) per channel
       const before = new Uint8Array(n * 3);
+      const fWhite = new Float32Array(n); // share of pure white pixels in the block
+      const sum255 = new Float32Array(n * 3); // mean code sum of the non-white 255 part (765 when empty)
+      const sum255Sd = new Float32Array(n * 3); // its standard deviation
+      const sumRest = new Float32Array(n * 3); // mean code sum of the rest
+      const sumRestSd = new Float32Array(n * 3); // its standard deviation
+      const maxRest = new Float32Array(n * 3); // mean brightest code of the rest
+      const maxRestSd = new Float32Array(n * 3);
       const alpha = anyAlpha ? new Float32Array(n) : null;
       for (let i = 0; i < n; i++) {
         const k = cnt[i] || 1;
         const aw = asum[i]; // total alpha weight of the block
         if (alpha) alpha[i] = aw / k;
+        fWhite[i] = aw > 0 ? wht[i] / aw : 0;
         for (let c = 0; c < 3; c++) {
           const j = i * 3 + c;
           const f = aw > 0 ? c255[j] / aw : 0;
@@ -90,6 +124,20 @@ function createPreviewBuilder(opts) {
           const m = rest > 1e-12 ? sum[j] / rest : 0;
           f255[j] = f;
           mean[j] = m;
+          const other = c255[j] - wht[i];
+          if (other > 1e-12) {
+            const m5 = s255[j] / other;
+            sum255[j] = m5;
+            sum255Sd[j] = Math.sqrt(Math.max(0, s255q[j] / other - m5 * m5));
+          } else sum255[j] = 765;
+          if (rest > 1e-12) {
+            const ms = sRest[j] / rest;
+            const mm = mRest[j] / rest;
+            sumRest[j] = ms;
+            sumRestSd[j] = Math.sqrt(Math.max(0, sRest2[j] / rest - ms * ms));
+            maxRest[j] = mm;
+            maxRestSd[j] = Math.sqrt(Math.max(0, mRest2[j] / rest - mm * mm));
+          }
           if (c255[j] > 0) {
             off255[i * 6 + c * 2] = dx255[j] / c255[j] / block;
             off255[i * 6 + c * 2 + 1] = dy255[j] / c255[j] / block;
@@ -97,14 +145,17 @@ function createPreviewBuilder(opts) {
           before[j] = Math.round(T.linearToSrgb(f + (1 - f) * m) * 255);
         }
       }
-      return { width: pw, height: ph, srcWidth: width, srcHeight: height, block, f255, mean, off255, alpha, before };
+      return { width: pw, height: ph, srcWidth: width, srcHeight: height, block, f255, mean, off255, alpha, before, fWhite, sum255, sum255Sd, sumRest, sumRestSd, maxRest, maxRestSd };
     },
   };
 }
 
 // Half-size proxy for the draft preview while a slider is being dragged (about 8x cheaper).
-// Statistics combine exactly: f255 averages, the rest-mean is weighted by (1 - f255), the 255
-// centroid is weighted by f255 (child centres sit at +-0.25 parent px).
+// For an opaque image the statistics combine exactly: f255 and the white share average, the
+// rest-mean and the rest's code-sum and brightest-code moments are weighted by (1 - f255), the
+// 255 centroid by f255 and the non-white 255 part's code sum by (f255 - white share) (child
+// centres sit at +-0.25 parent px). With alpha the children are not weighted by their alpha:
+// an approximation of the draft only.
 function downscaleProxy(p) {
   const w = p.width;
   const h = p.height;
@@ -115,6 +166,13 @@ function downscaleProxy(p) {
   const mean = new Float32Array(n2 * 3);
   const off255 = new Float32Array(n2 * 6);
   const before = new Uint8Array(n2 * 3);
+  const fWhite = new Float32Array(n2);
+  const sum255 = new Float32Array(n2 * 3);
+  const sum255Sd = new Float32Array(n2 * 3);
+  const sumRest = new Float32Array(n2 * 3);
+  const sumRestSd = new Float32Array(n2 * 3);
+  const maxRest = new Float32Array(n2 * 3);
+  const maxRestSd = new Float32Array(n2 * 3);
   const alpha = p.alpha ? new Float32Array(n2) : null;
   for (let y2 = 0; y2 < h2; y2++) {
     for (let x2 = 0; x2 < w2; x2++) {
@@ -126,6 +184,14 @@ function downscaleProxy(p) {
       const msum = [0, 0, 0];
       const ox = [0, 0, 0];
       const oy = [0, 0, 0];
+      let fw = 0;
+      const s5 = [0, 0, 0];
+      const w5 = [0, 0, 0];
+      const s52 = [0, 0, 0];
+      const sr = [0, 0, 0];
+      const sr2 = [0, 0, 0];
+      const mr = [0, 0, 0];
+      const mr2 = [0, 0, 0];
       for (let dy = 0; dy < 2; dy++) {
         const y = 2 * y2 + dy;
         if (y >= h) continue;
@@ -135,22 +201,49 @@ function downscaleProxy(p) {
           const i = y * w + x;
           cnt++;
           if (alpha) asum += p.alpha[i];
+          const fwi = p.fWhite[i];
+          fw += fwi;
           for (let c = 0; c < 3; c++) {
             const f = p.f255[i * 3 + c];
             fs[c] += f;
             rest[c] += 1 - f;
             msum[c] += (1 - f) * p.mean[i * 3 + c];
+            const k = i * 3 + c;
+            const fo = Math.max(0, f - fwi); // the non-white 255 part
+            s5[c] += fo * p.sum255[k];
+            s52[c] += fo * (p.sum255Sd[k] * p.sum255Sd[k] + p.sum255[k] * p.sum255[k]);
+            w5[c] += fo;
+            const ms = p.sumRest[k];
+            const mm = p.maxRest[k];
+            sr[c] += (1 - f) * ms;
+            sr2[c] += (1 - f) * (p.sumRestSd[k] * p.sumRestSd[k] + ms * ms);
+            mr[c] += (1 - f) * mm;
+            mr2[c] += (1 - f) * (p.maxRestSd[k] * p.maxRestSd[k] + mm * mm);
             ox[c] += f * ((dx - 0.5) * 0.5 + (p.off255 ? p.off255[i * 6 + c * 2] : 0) / 2);
             oy[c] += f * ((dy - 0.5) * 0.5 + (p.off255 ? p.off255[i * 6 + c * 2 + 1] : 0) / 2);
           }
         }
       }
       if (alpha) alpha[o] = asum / cnt;
+      fWhite[o] = fw / cnt;
       for (let c = 0; c < 3; c++) {
         const f = fs[c] / cnt;
         const m = rest[c] > 0 ? msum[c] / rest[c] : 0;
         f255[o * 3 + c] = f;
         mean[o * 3 + c] = m;
+        if (w5[c] > 1e-12) {
+          const m5 = s5[c] / w5[c];
+          sum255[o * 3 + c] = m5;
+          sum255Sd[o * 3 + c] = Math.sqrt(Math.max(0, s52[c] / w5[c] - m5 * m5));
+        } else sum255[o * 3 + c] = 765;
+        if (rest[c] > 0) {
+          const ms = sr[c] / rest[c];
+          const mm = mr[c] / rest[c];
+          sumRest[o * 3 + c] = ms;
+          sumRestSd[o * 3 + c] = Math.sqrt(Math.max(0, sr2[c] / rest[c] - ms * ms));
+          maxRest[o * 3 + c] = mm;
+          maxRestSd[o * 3 + c] = Math.sqrt(Math.max(0, mr2[c] / rest[c] - mm * mm));
+        }
         if (fs[c] > 0) {
           off255[o * 6 + c * 2] = ox[c] / fs[c];
           off255[o * 6 + c * 2 + 1] = oy[c] / fs[c];
@@ -159,7 +252,7 @@ function downscaleProxy(p) {
       }
     }
   }
-  return { width: w2, height: h2, srcWidth: p.srcWidth, srcHeight: p.srcHeight, block: p.block * 2, f255, mean, off255, alpha, before };
+  return { width: w2, height: h2, srcWidth: p.srcWidth, srcHeight: p.srcHeight, block: p.block * 2, f255, mean, off255, alpha, before, fWhite, sum255, sum255Sd, sumRest, sumRestSd, maxRest, maxRestSd };
 }
 
 // Linear light of the proxy for the current curve: L = f255 + (1 - f255) * LUT_in[code(M)].
@@ -239,6 +332,13 @@ function encode(lut, R, v, noise) {
   return (v - lut[lo]) * R[lo] + noise >= 1 ? lo + 1 : lo;
 }
 
+// Weight of a block part from its pixels' mean code sum and its standard deviation: the mean of
+// the weights at mean - sd and mean + sd (exact for a half-and-half mix of two brightnesses,
+// the plain weight of the mean for a flat part).
+function spreadWeight(phys, mu, sd) {
+  return sd > 0 ? 0.5 * (S.sumWeight(phys, mu - sd) + S.sumWeight(phys, mu + sd)) : S.sumWeight(phys, mu);
+}
+
 // Linear light and halo field of the proxy for the given settings (shared with tests).
 function previewFields(proxy, settings, opts) {
   const o = opts || {};
@@ -261,19 +361,40 @@ function previewFields(proxy, settings, opts) {
   const vBox = (blk * blk - 1) / (12 * blk * blk);
   const wx = [0, 0, 0];
   const wy = [0, 0, 0];
-  // Threshold (approximate per block): the non-255 part is weighted by the luminance of its mean
-  // colour, the 255 part by the weight of white. The loupe shows the exact per-pixel result.
-  const m = proxy.mean;
-  const wRest = new Float32Array(n);
-  const w255 = phys.wTab ? phys.wTab[255] : 1; // a pixel with a 255 channel has max = 255
+  // Threshold (approximate per block, v1.1.4): each channel's non-255 part gets the weight of its
+  // own pixels' brightness (code sum for 'mean', brightest code for 'max'), taken at mean +-
+  // standard deviation; its 255 part weighs pure white pixels as white and the others by their
+  // code sum the same way (by the brightest code a 255 pixel always weighs as white). The loupe shows the
+  // exact per-pixel result.
+  const wRest = new Float32Array(n * 3);
+  const w255 = new Float32Array(n * 3);
   const wsrc = phys.wTab ? new Float32Array(n * 3) : null;
+  const byMax = phys.byMax;
+  const wWhite = S.sumWeight(phys, 765); // 1: the window never ends above 255
   for (let i = 0; i < n; i++) {
-    wRest[i] = S.linearWeight(phys, Math.max(m[i * 3], m[i * 3 + 1], m[i * 3 + 2]));
-    if (wsrc) {
-      const fmax = Math.max(f[i * 3], f[i * 3 + 1], f[i * 3 + 2]);
-      const v = ((1 - fmax) * wRest[i] + fmax * w255) * (alpha ? alpha[i] : 1);
-      wsrc[i * 3] = wsrc[i * 3 + 1] = wsrc[i * 3 + 2] = v;
+    const j = i * 3;
+    if (!phys.wTab) {
+      wRest[j] = wRest[j + 1] = wRest[j + 2] = 1;
+      w255[j] = w255[j + 1] = w255[j + 2] = 1;
+      continue;
     }
+    let v = 0;
+    for (let c = 0; c < 3; c++) {
+      const k = j + c;
+      const mu = byMax ? 3 * proxy.maxRest[k] : proxy.sumRest[k];
+      const sd = byMax ? 3 * proxy.maxRestSd[k] : proxy.sumRestSd[k];
+      wRest[k] = spreadWeight(phys, mu, sd);
+      const fc = f[k];
+      if (byMax || !(fc > 0)) w255[k] = wWhite;
+      else {
+        const fw = Math.min(proxy.fWhite[i], fc);
+        w255[k] = (fw * wWhite + (fc - fw) * spreadWeight(phys, proxy.sum255[k], proxy.sum255Sd[k])) / fc;
+      }
+      v += (1 - fc) * wRest[k] + fc * w255[k];
+    }
+    // One source-weight map for all channels: the mean of the three per-channel estimates (equal
+    // on flat blocks).
+    wsrc[j] = wsrc[j + 1] = wsrc[j + 2] = (v / 3) * (alpha ? alpha[i] : 1);
   }
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -281,8 +402,8 @@ function previewFields(proxy, settings, opts) {
       const al = alpha ? alpha[i] : 1;
       for (let c = 0; c < 3; c++) {
         const j = i * 3 + c;
-        const part = f[j] * al * w255; // 255 maps to linear 1 for every curve
-        src[j] += (L[j] * al - f[j] * al) * wRest[i];
+        const part = f[j] * al * w255[j]; // 255 maps to linear 1 for every curve
+        src[j] += (L[j] * al - f[j] * al) * wRest[j];
         if (part === 0) continue;
         splatWeights(off ? off[i * 6 + c * 2] : 0, vBox, wx);
         splatWeights(off ? off[i * 6 + c * 2 + 1] : 0, vBox, wy);
