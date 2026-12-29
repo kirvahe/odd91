@@ -1,48 +1,62 @@
-# odd91: Halation для Photoshop
+# odd91: Halation for Photoshop
 
-Плагин для Photoshop (UXP, чистый JavaScript), который добавляет плёночный ореол — halation — вокруг ярких мест.
+[Русская версия](README.ru.md)
 
-- Работает с 8-битными sRGB-файлами, расчёт идёт в линейной гамме.
-- Три режима перевода:
-  - стандартная кривая sRGB;
-  - своя кривая по точкам;
-  - «8 бит → scene-linear»: обратный Reinhard, как 8-битный режим гизмо Halation для Nuke.
-- Два метода:
-  - «Без каймы» — `L + a·max(H − L, 0)`, по умолчанию;
-  - «Proosa» — как в hotgluebanjo/halation-dctl.
-- Настройки: цвет свечения, размытие ×0.01–×4, сила 0–400 %, порог и плавность источника; порог считается по сумме каналов (R+G+B)/3 или по самому яркому каналу.
-- Лупа 1:1 / 2:1 в предпросмотре: фрагмент считается в полном разрешении тем же ядром.
-- Пресеты (встроенные образы и свои), маска по выделению, настройки в имени слоя («Взять настройки из слоя»).
-- Результат — новый слой «Halation», исходный не меняется.
-- Полос при возврате в 8 бит нет: дизеринг синим шумом.
-- Ставится без Creative Cloud: распакованную папку кладут в `Plug-ins`.
+A Photoshop plugin that adds film halation: the red-orange glow around bright areas that appears when light passes through the emulsion, reflects off the back of the film and exposes the red-sensitive layer a second time.
 
-## Установка
+- **Physics first.** The glow is computed in linear light and rounded to 8 bits once, at the very end, with blue-noise dither, so there is no banding.
+- **Nothing is damaged.** The result is a new layer; the source layer is never modified. One history step, cancel with Esc.
+- **No halo tint on flat areas.** An evenly lit field keeps its exact code values; the glow appears only on the dark side of an edge.
+- **Resolution independent.** The blur is a share of the frame, so 12 and 60 megapixel versions of a photo look the same.
+- **No Creative Cloud needed.** Unpack a folder into `Plug-ins` and restart Photoshop.
 
-**Пошаговая инструкция с картинками:** [docs/install-guide-ru.html](docs/install-guide-ru.html). Она же лежит в архиве релиза: скачай, распакуй и открой в браузере. Техническая версия — [docs/install-ru.md](docs/install-ru.md).
+| | |
+|---|---|
+| Current version | 1.1.4 (2026-12-02), see [CHANGELOG.md](CHANGELOG.md) |
+| Download | [latest release](https://github.com/kirvahe/odd91/releases/latest), file `odd91-halation.zip` |
+| Needs | Photoshop 24.4 (2023) or newer, macOS or Windows; an RGB document, 8 bits per channel, ideally sRGB |
+| Built with | UXP, plain JavaScript, no native code, no npm dependencies |
+| Panel language | Russian. Every label is translated in the [user guide](docs/user-guide.md) |
 
-## Сборка и проверка
+## Install in one minute
 
-```bash
-npm test          # тесты ядра, связки с Photoshop (на подделке) и сборки
-npm run build     # dist/dev.halation.photoshop_PS.ccx и распакованная папка
-npm run bench     # замер скорости ядра с JIT (как в UXP), в том числе малое размытие и настройки Ильи
-npm run perf      # проверка скорости перед выпуском: отношения ко времени ×1, границы между v1.1.1 и v1.1.0
-npm run bench:jitless  # худший случай, без JIT
+1. Download `odd91-halation.zip` from the latest release and unpack it.
+2. Close Photoshop. Delete the old `dev.halation.photoshop` folder if you are updating.
+3. Move the folder `dev.halation.photoshop` into the `Plug-ins` folder of your Photoshop version.
+4. Start Photoshop and open **Plugins → Halation** (**Плагины → Halation**).
+
+Exact paths and troubleshooting: [user guide](docs/user-guide.md#install). An illustrated guide in Russian is inside the archive (`install-guide-ru.html`).
+
+## Documentation
+
+| If you want to | Read |
+|---|---|
+| Use the plugin, understand each control | [docs/user-guide.md](docs/user-guide.md) |
+| Know what it is for, who uses it and what the words mean | [docs/overview.md](docs/overview.md) |
+| Understand the math, with numbers | [docs/algorithm.md](docs/algorithm.md) |
+| Find your way around the code | [docs/architecture.md](docs/architecture.md) |
+| Know why it is built this way, and what was rejected | [docs/decisions.md](docs/decisions.md) |
+| Build, test and release | [docs/development.md](docs/development.md) |
+| Call the core from code | [src/core/API.md](src/core/API.md) |
+| Work on this repository as an AI assistant | [AGENTS.md](AGENTS.md) |
+
+[docs/README.md](docs/README.md) lists everything, including the older design notes and reviews in Russian.
+
+## The model in four lines
+
+```
+L  linear light of the pixel          K  halo kernel: two exponentials, a core and a long tail
+w  source weight, 1 with no threshold H = K * (w·L)     light arriving at the pixel
+E = H − L·(K * w)                     light beyond what a flat field returns to itself
+O = L + a·max(E, 0)                   output, per channel; a = strength × glow colour
 ```
 
-Нужен Node 21+, зависимостей нет.
+## Quick start for developers
 
-**Демо-страница:** `demo/index.html` — то же ядро в браузере, со своими картинками и тестовыми сценами. Чтобы она открылась, нужен локальный сервер из корня проекта, например `python3 -m http.server`, и предварительно `npm run bundle`.
+```bash
+npm test             # core, Photoshop bridge (on a fake Photoshop) and build tests
+npm run build        # dist/dev.halation.photoshop/ and the .ccx package
+npm run bundle       # core bundle for the browser demo (demo/index.html)
+```
 
-## Устройство
-
-| Папка | Что внутри |
-|---|---|
-| `src/core/` | Ядро: кривые, пирамида размытия, два прохода полосами, предпросмотр, дизеринг. Без зависимостей от Photoshop; контракт — `src/core/API.md` |
-| `src/plugin/` | Панель UXP и связка с Imaging API |
-| `tools/` | Сборка ядра и `.ccx`, генерация синего шума и иконок, замер |
-| `test/` | Тесты (`node --test`) |
-| `docs/` | Проектный документ, исследования, ревью, инструкция |
-
-Модель ореола: `O = L + a·max(H − L, 0)` в линейном свете. `H` — свет, размытый ядром из двух экспонент. Почему так, а не нормировкой `(L + a·H)/(1 + a)`, — см. приложение D проектного документа.
+Node 21 or newer. There is nothing to install.
